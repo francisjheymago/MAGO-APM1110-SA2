@@ -1,0 +1,1071 @@
+---
+title: "APM1110 – Probability and Probability Distributions"
+subtitle: "Summative Assessment 2: Real-World Applications of Probability Distributions"
+author: "Francis Jhey Mago"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  out.width = "90%"
+)
+
+required_packages <- c("ggplot2", "dplyr", "tidyr", "knitr", "MASS")
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+if (length(missing_packages) > 0) {
+  install.packages(missing_packages, repos = "https://cloud.r-project.org")
+}
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(knitr)
+library(MASS)
+
+set.seed(1110)
+options(scipen = 999)
+```
+
+# Introduction
+
+This report applies probability and probability-distribution concepts to the UCI Abalone Dataset. The dataset contains physical measurements of abalones and the number of shell rings. The number of rings is commonly used to estimate age; the UCI documentation states that estimated age in years is approximately the number of rings plus 1.5.
+
+The analysis covers random variables and transformations, empirical distributions, joint and marginal distributions, conditional distributions, stochastic independence, sums of independent random variables, Markov's and Chebyshev's inequalities, the Weak Law of Large Numbers (WLLN), and the Central Limit Theorem (CLT).
+
+# Part I. Dataset Exploration and Preparation (10 points)
+
+## 1.1 Dataset source and description
+
+The UCI Abalone Dataset was donated by Nash, Sellers, Talbot, Cawthorn, and Ford. It contains 4,177 observations and nine variables: one categorical variable (`Sex`), seven physical measurements, and the integer-valued response `Rings`. The physical measurements include shell dimensions and weights.
+
+Source: UCI Machine Learning Repository, https://doi.org/10.24432/C55C7W.
+
+## 1.2 Import the data
+
+```{r import-data}
+abalone_url <- paste0(
+  "https://archive.ics.uci.edu/ml/",
+  "machine-learning-databases/abalone/abalone.data"
+)
+
+abalone_names <- c(
+  "Sex", "Length", "Diameter", "Height", "Whole_weight",
+  "Shucked_weight", "Viscera_weight", "Shell_weight", "Rings"
+)
+
+abalone <- read.csv(
+  abalone_url,
+  header = FALSE,
+  col.names = abalone_names,
+  stringsAsFactors = FALSE
+)
+
+abalone <- abalone %>%
+  mutate(
+    Sex = factor(Sex, levels = c("M", "F", "I"),
+                 labels = c("Male", "Female", "Infant")),
+    Rings = as.integer(Rings)
+  )
+
+cat("Number of observations:", nrow(abalone), "\n")
+cat("Number of variables:", ncol(abalone), "\n")
+head(abalone) %>% kable(caption = "First six observations of the Abalone Dataset")
+```
+
+## 1.3 Variable definitions and measurement scales
+
+| Variable | Description | Type / scale |
+|:--|:--|:--|
+| Sex | Male, female, or infant | Categorical, nominal |
+| Length | Longest shell measurement | Quantitative, continuous |
+| Diameter | Diameter perpendicular to length | Quantitative, continuous |
+| Height | Height with meat in shell | Quantitative, continuous |
+| Whole_weight | Weight of whole abalone | Quantitative, continuous |
+| Shucked_weight | Weight of meat | Quantitative, continuous |
+| Viscera_weight | Gut weight after bleeding | Quantitative, continuous |
+| Shell_weight | Weight after drying | Quantitative, continuous |
+| Rings | Number of shell rings | Quantitative, discrete |
+
+The weight measurements are in grams and shell dimensions are in millimetres according to the UCI variable descriptions. The raw numeric values in the distributed file are scaled measurements; therefore, this report uses the variable names and units as documented by UCI but avoids converting values unless the original scale is explicitly established.
+
+## 1.4 Data quality checks
+
+```{r data-quality}
+missing_by_variable <- colSums(is.na(abalone))
+duplicate_rows <- sum(duplicated(abalone))
+zero_or_negative_counts <- sapply(
+  abalone[sapply(abalone, is.numeric)],
+  function(x) sum(x <= 0, na.rm = TRUE)
+)
+
+quality_summary <- data.frame(
+  Check = c("Total observations", "Total variables",
+            "Duplicate rows", "Missing values (all variables)"),
+  Result = c(nrow(abalone), ncol(abalone), duplicate_rows,
+             sum(missing_by_variable))
+)
+
+kable(quality_summary, caption = "Dataset quality summary")
+kable(
+  data.frame(Variable = names(missing_by_variable),
+             Missing = as.integer(missing_by_variable)),
+  caption = "Missing observations by variable"
+)
+kable(
+  data.frame(Variable = names(zero_or_negative_counts),
+             Zero_or_Negative = as.integer(zero_or_negative_counts)),
+  caption = "Zero or negative values in numeric variables"
+)
+```
+
+```{r data-cleaning}
+# The UCI version used here is documented as having no missing values.
+# Keep a complete-case dataset as a reproducible safeguard.
+abalone_clean <- abalone %>%
+  distinct() %>%
+  drop_na()
+
+cat("Rows before cleaning:", nrow(abalone), "\n")
+cat("Rows after removing duplicates and missing values:",
+    nrow(abalone_clean), "\n")
+cat("Rows removed:", nrow(abalone) - nrow(abalone_clean), "\n")
+
+stopifnot(nrow(abalone_clean) > 0)
+stopifnot(all(abalone_clean$Rings >= 0))
+```
+
+The dataset is checked for missing values, duplicate records, and unusual non-positive numeric values. No observation is removed solely for being statistically unusual; potential unusual values are retained unless a data-entry problem is established. This avoids deleting valid biological variation without justification.
+
+## 1.5 Descriptive statistics
+
+```{r descriptive-statistics}
+numeric_data <- abalone_clean[
+  , sapply(abalone_clean, is.numeric),
+  drop = FALSE
+]
+
+descriptive_table <- data.frame(
+  Variable = names(numeric_data),
+  Mean = sapply(numeric_data, mean),
+  Median = sapply(numeric_data, median),
+  SD = sapply(numeric_data, sd),
+  Variance = sapply(numeric_data, var),
+  Minimum = sapply(numeric_data, min),
+  Q1 = sapply(numeric_data, function(x) quantile(x, 0.25)),
+  Q3 = sapply(numeric_data, function(x) quantile(x, 0.75)),
+  Maximum = sapply(numeric_data, max)
+)
+
+descriptive_table_rounded <- descriptive_table
+
+numeric_columns <- sapply(descriptive_table_rounded, is.numeric)
+
+descriptive_table_rounded[numeric_columns] <- lapply(
+  descriptive_table_rounded[numeric_columns],
+  round,
+  digits = 4
+)
+
+kable(
+  descriptive_table_rounded,
+  caption = "Descriptive statistics for quantitative variables"
+)
+kable(as.data.frame(table(abalone_clean$Sex)),
+      col.names = c("Sex", "Frequency"),
+      caption = "Frequency distribution of Sex")
+```
+
+```{r exploratory-graphs}
+ggplot(abalone_clean, aes(x = Rings)) +
+  geom_histogram(binwidth = 1, boundary = 0.5,
+                 color = "white", fill = "steelblue") +
+  labs(title = "Distribution of Abalone Rings",
+       x = "Number of rings", y = "Frequency") +
+  theme_minimal()
+
+ggplot(abalone_clean, aes(x = Sex, y = Rings, fill = Sex)) +
+  geom_boxplot(show.legend = FALSE) +
+  labs(title = "Number of Rings by Sex",
+       x = "Sex category", y = "Number of rings") +
+  theme_minimal()
+
+ggplot(abalone_clean, aes(x = Length, y = Whole_weight, color = Sex)) +
+  geom_point(alpha = 0.35) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  labs(title = "Shell Length and Whole Weight",
+       x = "Length", y = "Whole weight", color = "Sex") +
+  theme_minimal()
+```
+
+**Interpretation.** The descriptive table and graphs summarize the observed sample rather than a theoretical population. The ring histogram shows which ring counts are common or uncommon. The boxplot compares the ring distributions across the three sex categories. The scatterplot helps assess the direction and strength of the association between shell length and whole weight. The exact numerical results are generated directly from the imported dataset.
+
+# Part II. Functions of Random Variables (20 points)
+
+## 2.1 Define a random variable and its empirical distribution
+
+Let \(X\) be the number of shell rings for a randomly selected abalone from the empirical dataset. Thus, \(X\) is a nonnegative discrete random variable.
+
+Its empirical probability mass function is
+
+\[
+\widehat{p}_X(x)=\frac{\text{number of observations with }X=x}{n}.
+\]
+
+```{r empirical-pmf}
+x_support <- sort(unique(abalone_clean$Rings))
+pmf_x <- as.data.frame(table(abalone_clean$Rings))
+names(pmf_x) <- c("Rings", "Frequency")
+pmf_x$Rings <- as.integer(as.character(pmf_x$Rings))
+pmf_x$Probability <- pmf_x$Frequency / nrow(abalone_clean)
+pmf_x$Cumulative_Probability <- cumsum(pmf_x$Probability)
+
+kable(pmf_x, digits = 5,
+      caption = "Empirical PMF and CDF of the Rings random variable")
+
+ggplot(pmf_x, aes(x = Rings, y = Probability)) +
+  geom_col(fill = "steelblue") +
+  labs(title = "Empirical Probability Mass Function of Rings",
+       x = "Rings (x)", y = "P(X = x)") +
+  theme_minimal()
+
+ggplot(pmf_x, aes(x = Rings, y = Cumulative_Probability)) +
+  geom_step(color = "darkred", linewidth = 1) +
+  geom_point(color = "darkred") +
+  labs(title = "Empirical Cumulative Distribution Function of Rings",
+       x = "Rings (x)", y = "F_X(x)") +
+  theme_minimal()
+```
+
+## 2.2 Select and apply a probability distribution
+
+Since `Rings` is a nonnegative integer-valued variable, the Poisson distribution is a reasonable initial candidate. Its parameter is estimated by the sample mean. A negative binomial model is also fitted because it allows variance to exceed the mean. The models are compared using AIC; a smaller AIC indicates a better relative fit among the models considered.
+
+```{r distribution-fitting}
+x <- abalone_clean$Rings
+
+poisson_model <- glm(Rings ~ 1, family = poisson(link = "log"),
+                     data = abalone_clean)
+negative_binomial_model <- MASS::glm.nb(Rings ~ 1, data = abalone_clean)
+
+model_comparison <- data.frame(
+  Model = c("Poisson", "Negative Binomial"),
+  AIC = c(AIC(poisson_model), AIC(negative_binomial_model))
+)
+
+kable(model_comparison, digits = 3,
+      caption = "AIC comparison of candidate distributions")
+
+lambda_hat <- exp(coef(poisson_model)[1])
+nb_mu_hat <- as.numeric(exp(coef(negative_binomial_model)[1]))
+nb_size_hat <- negative_binomial_model$theta
+
+support <- 0:max(x)
+observed_counts <- as.numeric(table(factor(x, levels = support)))
+
+fitted_distribution <- data.frame(
+  Rings = support,
+  Observed = observed_counts,
+  Poisson_Expected = length(x) * dpois(support, lambda = lambda_hat),
+  NegBin_Expected = length(x) *
+    dnbinom(support, size = nb_size_hat, mu = nb_mu_hat)
+)
+
+fitted_long <- fitted_distribution %>%
+  dplyr::select(
+    Rings,
+    Observed,
+    Poisson_Expected,
+    NegBin_Expected
+  ) %>%
+  tidyr::pivot_longer(
+    cols = -Rings,
+    names_to = "Series",
+    values_to = "Count"
+  )
+ggplot(fitted_long, aes(x = Rings, y = Count, color = Series)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 1.2) +
+  labs(title = "Observed Ring Counts and Fitted Distributions",
+       x = "Number of rings", y = "Count", color = "Distribution") +
+  theme_minimal()
+
+cat("Poisson estimated lambda:", round(lambda_hat, 4), "\n")
+cat("Negative binomial estimated mean:", round(nb_mu_hat, 4), "\n")
+cat("Negative binomial estimated size:", round(nb_size_hat, 4), "\n")
+cat("Sample mean of Rings:", round(mean(x), 4), "\n")
+cat("Sample variance of Rings:", round(var(x), 4), "\n")
+```
+
+**Interpretation.** The Poisson model assumes that the mean and variance are equal. The negative binomial model is more flexible when the data are overdispersed. Use the AIC table and fitted-count graph to identify which candidate describes the observed ring counts better. These are fitted probability models, not proof that the biological process follows either distribution exactly.
+
+## 2.3 Define a transformation
+
+Define the transformed random variable
+
+\[
+Y=g(X)=\ln(1+X).
+\]
+
+The transformation is meaningful because it is defined for all nonnegative ring counts and is strictly increasing.
+
+```{r transformation}
+abalone_clean <- abalone_clean %>%
+  mutate(Y = log1p(Rings))
+
+transformation_summary <- data.frame(
+  Quantity = c("E[X]", "E[Y]", "Var(X)", "Var(Y)",
+               "E[X^2]", "SD(X)", "SD(Y)"),
+  Value = c(
+    mean(abalone_clean$Rings),
+    mean(abalone_clean$Y),
+    var(abalone_clean$Rings),
+    var(abalone_clean$Y),
+    mean(abalone_clean$Rings^2),
+    sd(abalone_clean$Rings),
+    sd(abalone_clean$Y)
+  )
+)
+
+kable(transformation_summary, digits = 5,
+      caption = "Moments and summaries of X and Y")
+
+ggplot(abalone_clean, aes(x = Rings, y = Y)) +
+  geom_point(alpha = 0.25, color = "steelblue") +
+  labs(title = "Logarithmic Transformation: Y = ln(1 + X)",
+       x = "X = Rings", y = "Y = ln(1 + Rings)") +
+  theme_minimal()
+```
+
+## 2.4 CDF relationship between X and Y
+
+Since \(Y=\ln(1+X)\) is increasing,
+
+\[
+F_Y(y)=P(Y\le y)
+=P(\ln(1+X)\le y)
+=F_X(e^y-1), \qquad y\ge 0.
+\]
+
+For \(y<0\), \(F_Y(y)=0\), because \(Y\) cannot be negative.
+
+```{r cdf-transformation}
+y_grid <- seq(0, max(abalone_clean$Y), length.out = 200)
+
+cdf_y_empirical <- vapply(
+  y_grid,
+  function(y_value) mean(abalone_clean$Y <= y_value),
+  numeric(1)
+)
+
+cdf_x_transformed <- vapply(
+  y_grid,
+  function(y_value) mean(abalone_clean$Rings <= exp(y_value) - 1),
+  numeric(1)
+)
+
+cdf_comparison <- data.frame(
+  y = y_grid,
+  Empirical_CDF_of_Y = cdf_y_empirical,
+  CDF_X_at_exp_y_minus_1 = cdf_x_transformed
+)
+
+max_cdf_difference <- max(abs(
+  cdf_comparison$Empirical_CDF_of_Y -
+    cdf_comparison$CDF_X_at_exp_y_minus_1
+))
+cat("Maximum absolute difference between the two empirical CDF calculations:",
+    format(max_cdf_difference, scientific = TRUE), "\n")
+
+ggplot(cdf_comparison, aes(x = y)) +
+  geom_line(aes(y = Empirical_CDF_of_Y, color = "Empirical CDF of Y"),
+            linewidth = 1) +
+  geom_line(aes(y = CDF_X_at_exp_y_minus_1,
+                color = "F_X(exp(y) - 1)"),
+            linetype = "dashed", linewidth = 1) +
+  labs(title = "Verification of the Transformation CDF Relationship",
+       x = "y", y = "Cumulative probability", color = "Curve") +
+  theme_minimal()
+```
+
+**Interpretation.** The two curves should overlap because the transformation is strictly increasing and the CDF identity follows algebraically. The computed maximum difference checks the identity using the empirical observations.
+
+## 2.5 Empirical moment-generating function
+
+The empirical moment-generating function is
+
+\[
+\widehat{M}_X(t)=\frac{1}{n}\sum_{i=1}^{n}e^{t x_i}.
+\]
+
+Its first derivative at zero corresponds to the empirical first raw moment, and its second derivative at zero corresponds to the empirical second raw moment.
+
+```{r empirical-mgf}
+mgf_empirical <- function(t, values) {
+  mean(exp(t * values))
+}
+
+t_values <- c(0, 0.005, 0.01, 0.02, 0.03)
+mgf_table <- data.frame(
+  t = t_values,
+  MGF = vapply(t_values, mgf_empirical, numeric(1), values = x)
+)
+
+kable(mgf_table, digits = 6,
+      caption = "Empirical MGF evaluated at selected t values")
+
+first_raw_moment <- mean(x)
+second_raw_moment <- mean(x^2)
+
+mgf_derivative_summary <- data.frame(
+  Derivative_at_zero = c("M_X(0)", "M'_X(0)", "M''_X(0)"),
+  Theoretical_empirical_value = c(1, first_raw_moment, second_raw_moment)
+)
+
+kable(mgf_derivative_summary, digits = 5,
+      caption = "Empirical MGF and its first two derivatives at zero")
+```
+
+**Interpretation.** At \(t=0\), the empirical MGF equals one. Its first derivative at zero equals the sample mean of `Rings`, and its second derivative at zero equals the sample mean of the squared ring counts. The MGF values are calculated from the observed empirical distribution.
+
+# Part III. Joint and Marginal Distributions (20 points)
+
+## 3.1 Select two quantitative variables and define categories
+
+Let \(A\) be `Length` and \(B\) be `Whole_weight`. Each variable is divided into low, medium, and high categories using its sample tertiles (33.33% and 66.67% quantiles). The numerical cut points are reported so that the categorization is reproducible.
+
+```{r categorize-variables}
+length_breaks <- as.numeric(
+  quantile(abalone_clean$Length, probs = c(0, 1/3, 2/3, 1),
+           na.rm = TRUE, type = 7)
+)
+weight_breaks <- as.numeric(
+  quantile(abalone_clean$Whole_weight, probs = c(0, 1/3, 2/3, 1),
+           na.rm = TRUE, type = 7)
+)
+
+stopifnot(length(unique(length_breaks)) == 4)
+stopifnot(length(unique(weight_breaks)) == 4)
+
+abalone_clean <- abalone_clean %>%
+  mutate(
+    Length_Category = cut(
+      Length, breaks = length_breaks,
+      include.lowest = TRUE,
+      labels = c("Low", "Medium", "High")
+    ),
+    Whole_Weight_Category = cut(
+      Whole_weight, breaks = weight_breaks,
+      include.lowest = TRUE,
+      labels = c("Low", "Medium", "High")
+    )
+  )
+
+cutoff_table <- data.frame(
+  Variable = c("Length", "Whole weight"),
+  Lower = c(length_breaks[1], weight_breaks[1]),
+  First_Tertile = c(length_breaks[2], weight_breaks[2]),
+  Second_Tertile = c(length_breaks[3], weight_breaks[3]),
+  Upper = c(length_breaks[4], weight_breaks[4])
+)
+
+kable(cutoff_table, digits = 5,
+      caption = "Tertile cut points used for categorization")
+```
+
+## 3.2 Construct the empirical joint PMF
+
+The joint PMF is
+
+\[
+p_{A,B}(a,b)=P(A=a,B=b).
+\]
+
+The empirical joint probability is the number of observations in a cell divided by the total number of observations.
+
+```{r joint-pmf}
+joint_counts <- table(
+  abalone_clean$Length_Category,
+  abalone_clean$Whole_Weight_Category
+)
+
+joint_pmf <- prop.table(joint_counts)
+
+kable(addmargins(joint_counts),
+      caption = "Joint frequency table with marginal totals")
+kable(round(addmargins(joint_pmf), 5),
+      caption = "Empirical joint PMF with marginal probabilities")
+```
+
+## 3.3 Obtain marginal distributions
+
+```{r marginal-pmf}
+marginal_length <- rowSums(joint_pmf)
+marginal_weight <- colSums(joint_pmf)
+
+marginal_table <- data.frame(
+  Category = c("Low", "Medium", "High"),
+  P_Length = as.numeric(marginal_length),
+  P_Whole_Weight = as.numeric(marginal_weight)
+)
+
+kable(marginal_table, digits = 5,
+      caption = "Marginal probability distributions")
+```
+
+## 3.4 Verify probability properties
+
+```{r verify-joint-marginal}
+verification <- data.frame(
+  Check = c("Joint probabilities sum to one",
+            "Length marginal probabilities sum to one",
+            "Whole-weight marginal probabilities sum to one"),
+  Value = c(sum(joint_pmf), sum(marginal_length), sum(marginal_weight))
+)
+
+kable(verification, digits = 10,
+      caption = "Verification of probability properties")
+
+stopifnot(abs(sum(joint_pmf) - 1) < 1e-10)
+stopifnot(abs(sum(marginal_length) - 1) < 1e-10)
+stopifnot(abs(sum(marginal_weight) - 1) < 1e-10)
+```
+
+## 3.5 Calculate joint probabilities
+
+For example, calculate the probability that an abalone belongs to the high-length and high-whole-weight categories. Also calculate the probability that it belongs to either the low or medium length category and the low whole-weight category.
+
+```{r joint-probability-examples}
+prob_high_length_high_weight <- joint_pmf["High", "High"]
+prob_not_high_length_and_low_weight <-
+  joint_pmf["Low", "Low"] + joint_pmf["Medium", "Low"]
+
+probability_examples <- data.frame(
+  Event = c(
+    "Length is High AND Whole weight is High",
+    "Length is Low or Medium AND Whole weight is Low"
+  ),
+  Probability = c(
+    as.numeric(prob_high_length_high_weight),
+    as.numeric(prob_not_high_length_and_low_weight)
+  )
+)
+
+kable(probability_examples, digits = 5,
+      caption = "Examples of probabilities calculated from the joint PMF")
+```
+
+## 3.6 Visualize and interpret the joint distribution
+
+```{r joint-pmf-plot}
+joint_plot_data <- as.data.frame(joint_pmf)
+names(joint_plot_data) <- c("Length_Category",
+                            "Whole_Weight_Category", "Probability")
+
+ggplot(joint_plot_data,
+       aes(x = Length_Category, y = Whole_Weight_Category,
+           fill = Probability)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = sprintf("%.3f", Probability))) +
+  scale_fill_gradient(low = "lightyellow", high = "steelblue") +
+  labs(title = "Joint PMF: Length Category and Whole-Weight Category",
+       x = "Length category", y = "Whole-weight category",
+       fill = "Probability") +
+  theme_minimal()
+```
+
+**Interpretation.** The joint PMF describes the probability of observing each combination of shell-length and whole-weight categories. The marginal distributions summarize each variable separately. The heatmap makes it easier to identify which category combinations are relatively common. The probabilities are empirical estimates based on the observed dataset.
+
+# Part IV. Conditional Distributions and Stochastic Independence (25 points)
+
+## 4.1 Conditional distribution of a discrete variable
+
+Use `Rings` as a discrete random variable and `Sex` as the conditioning category. The conditional PMF is
+
+\[
+P(X=x\mid S=s)=\frac{P(X=x,S=s)}{P(S=s)}.
+\]
+
+```{r conditional-discrete}
+conditional_rings_sex <- prop.table(
+  table(abalone_clean$Rings, abalone_clean$Sex),
+  margin = 2
+)
+
+conditional_rings_df <- as.data.frame(conditional_rings_sex)
+names(conditional_rings_df) <- c("Rings", "Sex", "Conditional_Probability")
+
+kable(conditional_rings_df, digits = 4,
+      caption = "Conditional PMF of Rings given Sex")
+```
+
+```{r conditional-discrete-plot}
+ggplot(conditional_rings_df,
+       aes(x = Rings, y = Conditional_Probability, color = Sex)) +
+  geom_line(linewidth = 0.8) +
+  labs(title = "Conditional Distribution of Rings Given Sex",
+       x = "Number of rings", y = "Conditional probability",
+       color = "Sex") +
+  theme_minimal()
+```
+
+**Interpretation.** Each column of the conditional PMF sums to one. Comparing the conditional distributions shows how the observed ring-count distribution differs among male, female, and infant abalones.
+
+## 4.2 Conditional distributions for a continuous variable
+
+Use `Whole_weight` as a continuous measurement and condition on `Sex`.
+
+```{r conditional-continuous}
+conditional_weight_summary <- abalone_clean %>%
+  group_by(Sex) %>%
+  summarise(
+    n = n(),
+    Conditional_Mean = mean(Whole_weight),
+    Conditional_Variance = var(Whole_weight),
+    Conditional_SD = sd(Whole_weight),
+    .groups = "drop"
+  )
+
+kable(conditional_weight_summary, digits = 5,
+      caption = "Conditional means and variances of Whole weight given Sex")
+```
+
+```{r conditional-density}
+ggplot(abalone_clean,
+       aes(x = Whole_weight, color = Sex, fill = Sex)) +
+  geom_density(alpha = 0.15) +
+  labs(title = "Conditional Density of Whole Weight Given Sex",
+       x = "Whole weight", y = "Estimated density",
+       color = "Sex", fill = "Sex") +
+  theme_minimal()
+```
+
+```{r conditional-histograms}
+ggplot(abalone_clean, aes(x = Whole_weight)) +
+  geom_histogram(aes(y = after_stat(density)),
+                 bins = 30, fill = "steelblue", color = "white") +
+  geom_density(color = "darkred", linewidth = 1) +
+  facet_wrap(~ Sex, scales = "free_y") +
+  labs(title = "Whole-Weight Distributions Across Sex Categories",
+       x = "Whole weight", y = "Density") +
+  theme_minimal()
+```
+
+**Interpretation.** The conditional means describe the average whole weight within each sex category. The conditional variances describe the spread within each category. The density curves and faceted histograms show the shape of the observed conditional distributions. Differences in these summaries indicate that the distribution of whole weight is not identical across the categories.
+
+## 4.3 Stochastic independence
+
+Use the categorized variables from Part III. Two discrete variables are independent if
+
+\[
+P(A=a,B=b)=P(A=a)P(B=b)
+\]
+
+for every pair of categories.
+
+```{r independence-check}
+independence_product <- outer(
+  marginal_length, marginal_weight,
+  FUN = "*"
+)
+dimnames(independence_product) <- dimnames(joint_pmf)
+
+independence_comparison <- as.data.frame(as.table(joint_pmf))
+names(independence_comparison) <- c(
+  "Length_Category", "Whole_Weight_Category", "Joint_Probability"
+)
+
+independence_comparison$Product_of_Marginals <- as.vector(
+  independence_product
+)
+independence_comparison$Difference <-
+  independence_comparison$Joint_Probability -
+  independence_comparison$Product_of_Marginals
+
+kable(independence_comparison, digits = 5,
+      caption = "Joint probabilities compared with products of marginal probabilities")
+
+max_independence_difference <- max(
+  abs(independence_comparison$Difference)
+)
+cat("Maximum absolute difference:", max_independence_difference, "\n")
+
+independence_chisq <- chisq.test(joint_counts, correct = FALSE)
+independence_chisq
+```
+
+**Conclusion on independence.** Exact independence in the empirical table would require every joint probability to equal the corresponding product of marginal probabilities. The maximum absolute difference measures the largest discrepancy. The chi-square test provides an additional test of association between the categorized variables. A small p-value is evidence against independence; a large p-value is not proof of independence. The conclusion should consider both the probability comparison and the test result, not correlation alone.
+
+## 4.4 Sums of independent random variables
+
+Select `Shucked_weight` and `Viscera_weight`, both nonnegative weight measurements recorded in comparable units. Generate independent samples by sampling separately, with replacement, from each variable's empirical marginal distribution. Then compare their independent sum with the sum of the original paired observations.
+
+```{r independent-sums}
+set.seed(1110)
+number_of_simulations <- 10000
+
+independent_shucked <- sample(
+  abalone_clean$Shucked_weight,
+  size = number_of_simulations,
+  replace = TRUE
+)
+independent_viscera <- sample(
+  abalone_clean$Viscera_weight,
+  size = number_of_simulations,
+  replace = TRUE
+)
+
+independent_sum <- independent_shucked + independent_viscera
+paired_sum <- abalone_clean$Shucked_weight +
+  abalone_clean$Viscera_weight
+
+sum_comparison <- data.frame(
+  Distribution = c("Independent resampling sum",
+                   "Original paired-observation sum"),
+  Mean = c(mean(independent_sum), mean(paired_sum)),
+  Variance = c(var(independent_sum), var(paired_sum)),
+  SD = c(sd(independent_sum), sd(paired_sum))
+)
+
+kable(sum_comparison, digits = 5,
+      caption = "Comparison of independent and paired sums")
+```
+
+```{r sum-distribution-plot}
+sum_plot_data <- bind_rows(
+  data.frame(Sum = independent_sum,
+             Type = "Independent resampling sum"),
+  data.frame(Sum = paired_sum,
+             Type = "Original paired-observation sum")
+)
+
+ggplot(sum_plot_data, aes(x = Sum, color = Type, fill = Type)) +
+  geom_density(alpha = 0.15) +
+  labs(title = "Distribution of Sums: Independent vs Original Paired Data",
+       x = "Sum of weights", y = "Density",
+       color = "Distribution", fill = "Distribution") +
+  theme_minimal()
+```
+
+For independent random variables \(U\) and \(V\),
+
+\[
+M_{U+V}(t)=M_U(t)M_V(t),
+\]
+
+when the moment-generating functions exist. Also,
+
+\[
+E(U+V)=E(U)+E(V),\qquad
+\operatorname{Var}(U+V)=\operatorname{Var}(U)+\operatorname{Var}(V)
+\]
+
+under independence. The independently resampled sum is constructed to remove the original pairing. The paired sum retains the observed relationship between the two measurements. Differences between the two distributions illustrate why dependence matters when studying a sum.
+
+# Part V. Limit Theorems (20 points)
+
+Use `Rings` as the nonnegative random variable \(X\). The empirical mean and variance estimate the corresponding population quantities for this data-based analysis.
+
+```{r limit-theorem-parameters}
+X <- abalone_clean$Rings
+mu_hat <- mean(X)
+sigma_hat <- sd(X)
+variance_hat <- var(X)
+
+parameter_table <- data.frame(
+  Parameter = c("Sample size", "Estimated mean", "Estimated variance",
+                "Estimated standard deviation"),
+  Value = c(length(X), mu_hat, variance_hat, sigma_hat)
+)
+
+kable(parameter_table, digits = 5,
+      caption = "Empirical parameters used in the limit theorem analysis")
+```
+
+## 5.1 Markov's inequality
+
+For a nonnegative random variable \(X\) and \(a>0\),
+
+\[
+P(X\ge a)\le \frac{E[X]}{a}.
+\]
+
+Choose \(a=15\) rings. The theoretical upper bound is compared with the empirical probability.
+
+```{r markov-inequality}
+markov_threshold <- 15
+markov_bound <- min(1, mu_hat / markov_threshold)
+empirical_markov_probability <- mean(X >= markov_threshold)
+
+markov_results <- data.frame(
+  Quantity = c("Threshold a", "Markov upper bound",
+               "Empirical P(X >= a)"),
+  Value = c(markov_threshold, markov_bound,
+            empirical_markov_probability)
+)
+
+kable(markov_results, digits = 5,
+      caption = "Markov inequality and empirical probability")
+
+stopifnot(empirical_markov_probability <= markov_bound + 1e-10)
+```
+
+**Interpretation.** Markov's inequality gives an upper bound rather than an exact probability. The empirical probability should not exceed the theoretical bound, apart from possible numerical rounding.
+
+## 5.2 Chebyshev's inequality
+
+For a random variable with finite variance,
+
+\[
+P(|X-\mu|\ge k)\le \frac{\operatorname{Var}(X)}{k^2}.
+\]
+
+Choose \(k=5\) rings.
+
+```{r chebyshev-inequality}
+chebyshev_k <- 5
+chebyshev_bound <- min(1, variance_hat / chebyshev_k^2)
+empirical_chebyshev_probability <- mean(
+  abs(X - mu_hat) >= chebyshev_k
+)
+
+chebyshev_results <- data.frame(
+  Quantity = c("Distance k", "Chebyshev upper bound",
+               "Empirical P(|X - mean| >= k)"),
+  Value = c(chebyshev_k, chebyshev_bound,
+            empirical_chebyshev_probability)
+)
+
+kable(chebyshev_results, digits = 5,
+      caption = "Chebyshev inequality and empirical probability")
+
+stopifnot(empirical_chebyshev_probability <= chebyshev_bound + 1e-10)
+```
+
+**Interpretation.** Chebyshev's inequality bounds the probability that a value is at least \(k\) units away from the mean. It applies regardless of the exact distributional shape, provided the variance is finite. The bound may be conservative.
+
+## 5.3 Weak Law of Large Numbers
+
+The WLLN states that the sample mean approaches the population mean in probability as the sample size increases. Repeated samples are generated with replacement from the empirical distribution of `Rings`, using sample sizes \(n=10,30,50,100\).
+
+```{r wlln-simulation}
+set.seed(1110)
+sample_sizes <- c(10, 30, 50, 100)
+repetitions <- 1000
+
+wlln_results <- expand.grid(
+  Replicate = seq_len(repetitions),
+  Sample_Size = sample_sizes
+)
+
+wlln_results$Sample_Mean <- NA_real_
+
+for (i in seq_len(nrow(wlln_results))) {
+  n_i <- wlln_results$Sample_Size[i]
+  wlln_results$Sample_Mean[i] <- mean(
+    sample(X, size = n_i, replace = TRUE)
+  )
+}
+
+wlln_summary <- wlln_results %>%
+  group_by(Sample_Size) %>%
+  summarise(
+    Mean_of_Sample_Means = mean(Sample_Mean),
+    SD_of_Sample_Means = sd(Sample_Mean),
+    Mean_Absolute_Error = mean(abs(Sample_Mean - mu_hat)),
+    .groups = "drop"
+  )
+
+kable(wlln_summary, digits = 5,
+      caption = "WLLN simulation summary using 1,000 repetitions")
+```
+
+```{r wlln-plot}
+ggplot(wlln_results,
+       aes(x = factor(Sample_Size), y = Sample_Mean)) +
+  geom_boxplot(fill = "lightblue") +
+  geom_hline(yintercept = mu_hat, color = "red",
+             linetype = "dashed", linewidth = 1) +
+  labs(title = "Weak Law of Large Numbers Simulation",
+       subtitle = "Dashed line represents the empirical population mean",
+       x = "Sample size", y = "Sample mean") +
+  theme_minimal()
+```
+
+**Interpretation.** As sample size increases, the sampling variability of the sample mean is expected to decrease and the sample means should concentrate around the empirical mean. The boxplots and simulation summary show this concentration. This illustrates the WLLN: it concerns the convergence of sample means toward the population mean in probability.
+
+## 5.4 Central Limit Theorem
+
+For sufficiently large sample size, the CLT states that the standardized sample mean is approximately standard normal:
+
+\[
+Z_n=\frac{\overline{X}_n-\mu}{\sigma/\sqrt{n}}.
+\]
+
+Use at least 1,000 repetitions for each sample size.
+
+```{r clt-simulation}
+set.seed(1110)
+clt_repetitions <- 1000
+clt_sample_sizes <- c(10, 30, 50, 100)
+
+clt_results <- expand.grid(
+  Replicate = seq_len(clt_repetitions),
+  Sample_Size = clt_sample_sizes
+)
+
+clt_results$Sample_Mean <- NA_real_
+clt_results$Z_Score <- NA_real_
+
+for (i in seq_len(nrow(clt_results))) {
+  n_i <- clt_results$Sample_Size[i]
+  sample_i <- sample(X, size = n_i, replace = TRUE)
+  mean_i <- mean(sample_i)
+
+  clt_results$Sample_Mean[i] <- mean_i
+  clt_results$Z_Score[i] <-
+    (mean_i - mu_hat) / (sigma_hat / sqrt(n_i))
+}
+
+clt_summary <- clt_results %>%
+  group_by(Sample_Size) %>%
+  summarise(
+    Mean_Z = mean(Z_Score),
+    SD_Z = sd(Z_Score),
+    .groups = "drop"
+  )
+
+kable(clt_summary, digits = 5,
+      caption = "Summary of standardized sample means")
+```
+
+```{r clt-standardized-plots}
+ggplot(clt_results, aes(x = Z_Score)) +
+  geom_histogram(aes(y = after_stat(density)),
+                 bins = 35, fill = "steelblue", color = "white") +
+  stat_function(fun = dnorm, color = "darkred",
+                linewidth = 1, args = list(mean = 0, sd = 1)) +
+  facet_wrap(~ Sample_Size, scales = "free_y") +
+  labs(title = "CLT: Standardized Sampling Distributions",
+       x = "Standardized sample mean (Z)", y = "Density",
+       subtitle = "Red curve is the standard normal density") +
+  theme_minimal()
+```
+
+## 5.5 CLT probability approximation and empirical comparison
+
+Calculate the probability that the sample mean exceeds the empirical mean by more than one empirical standard deviation:
+
+\[
+P\left(\overline{X}_n>\mu+\sigma\right).
+\]
+
+The normal approximation is
+
+\[
+1-\Phi\left(\frac{(\mu+\sigma)-\mu}{\sigma/\sqrt n}\right)
+=1-\Phi(\sqrt n).
+\]
+
+The simulated empirical probability is compared with this approximation.
+
+```{r clt-probability}
+clt_probability_results <- clt_results %>%
+  group_by(Sample_Size) %>%
+  summarise(
+    Simulated_Probability = mean(
+      Sample_Mean > mu_hat + sigma_hat
+    ),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Normal_Approximation = pnorm(
+      sqrt(Sample_Size), lower.tail = FALSE
+    )
+  )
+
+kable(clt_probability_results, digits = 6,
+      caption = "CLT normal approximation compared with simulation")
+```
+
+**Interpretation.** The standardized sample means are compared with the standard normal curve for each sample size. The CLT approximation generally becomes more useful as sample size increases, although the quality of the approximation depends on the shape of the original distribution. The probability table compares the simulated result with the normal approximation for a clearly defined event.
+
+# Additional Normality Analysis: Shapiro-Wilk Test
+
+As a supplementary analysis of the selected UCI Abalone Dataset, the Shapiro-Wilk test is applied to the continuous `Length` measurement. This section reports a normality test for Abalone Length only.
+
+The Shapiro-Wilk test has a maximum sample-size limit of 5,000 in R. The Abalone dataset has 4,177 observations, so the full `Length` variable can be tested.
+
+```{r shapiro-wilk}
+shapiro_result <- shapiro.test(abalone_clean$Length)
+shapiro_result
+```
+
+```{r shapiro-visual-check}
+ggplot(abalone_clean, aes(sample = Length)) +
+  stat_qq(alpha = 0.35) +
+  stat_qq_line(color = "red", linewidth = 1) +
+  labs(title = "Normal Q-Q Plot of Abalone Length",
+       x = "Theoretical normal quantiles",
+       y = "Sample quantiles") +
+  theme_minimal()
+
+cat("Shapiro-Wilk W statistic:",
+    unname(shapiro_result$statistic), "\n")
+cat("Shapiro-Wilk p-value:",
+    shapiro_result$p.value, "\n")
+```
+
+**Interpretation.** The null hypothesis of the Shapiro-Wilk test is that the observations come from a normally distributed population. At a 5% significance level, if the p-value is below 0.05, reject the null hypothesis; otherwise, there is insufficient evidence to reject it. The Q-Q plot provides a visual assessment. With a large sample, the test can detect small departures from normality, so both the test and graph should be considered. This result concerns Abalone Length only.
+
+# Part VI. Interpretation, Report Quality, and Reproducibility (5 points)
+
+## 6.1 Difference between the Weak Law of Large Numbers and the Central Limit Theorem
+
+The Weak Law of Large Numbers and the Central Limit Theorem both describe the behavior of sample means, but they answer different questions.
+
+The **Weak Law of Large Numbers** explains that as the sample size increases, the sample mean gets closer to the population mean in probability. It focuses on the concentration of sample means around the true mean.
+
+The **Central Limit Theorem** explains the approximate distributional shape of the standardized sample mean. Under its conditions, the standardized sample mean approaches a standard normal distribution as the sample size increases.
+
+Therefore, the WLLN describes convergence toward the population mean, while the CLT describes the approximate shape of the sampling distribution around that mean.
+
+## 6.2 Overall findings
+
+The Abalone Dataset provides real-world observations for examining discrete and continuous random variables. The number of rings was treated as a discrete random variable, and its logarithmic transformation was analyzed using the CDF relationship and empirical MGF. Length and whole weight were categorized to construct joint and marginal probability distributions. Conditional distributions were examined using ring counts given sex and whole weight given sex. Independence was assessed by comparing joint probabilities with products of marginal probabilities and by using a chi-square test.
+
+The limit theorem simulations repeatedly sampled from the empirical ring-count distribution. The WLLN analysis examined how sample means concentrate around the empirical mean, while the CLT analysis examined the standardized sampling distributions and a normal probability approximation. Markov's and Chebyshev's inequalities provided upper bounds that were compared with empirical probabilities.
+
+All numerical findings are calculated from the dataset when the R Markdown document is knitted. The interpretations should be read together with the generated tables and graphs.
+
+## 6.3 Reproducibility and code notes
+
+- The data are downloaded from the UCI Machine Learning Repository.
+- A fixed random seed (`1110`) is used for simulation reproducibility.
+- The code includes data checks, descriptive summaries, probability calculations, simulations, and visualizations.
+- Simulation sections use sampling with replacement from the empirical distribution, as required for the limit theorem applications.
+- Tables and graphs are generated directly from the R code.
+- The report distinguishes empirical probabilities, fitted theoretical distributions, and simulation results.
+
+# References
+
+Nash, W., Sellers, T., Talbot, S., Cawthorn, A., & Ford, W. (1994). *Abalone* [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C55C7W
+
+UCI Machine Learning Repository. (n.d.). *Abalone dataset*. https://archive.ics.uci.edu/dataset/1/abalone
